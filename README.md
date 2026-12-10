@@ -108,7 +108,7 @@ python3 specguard.py comments --root examples/minimal \
 Парсеры берутся из установки Guard, а не из зависимостей проверяемого приложения.
 Если Go-бинарник лежит отдельно, передайте `--go-parser /path/to/binary`.
 Для JS/TS, PHP и YAML можно явно задать `--node` и `--node-modules`.
-Для `.kt`, `.kts` и `.swift` установите `python -m pip install -r requirements-mobile.txt` в окружение CLI (входит в dev-набор). Разбор — по синтаксису Tree-sitter, без Gradle и Xcode. Неизвестный грамматике синтаксис даёт ошибку, а не пустое покрытие. Эти файлы разбираются заново и при включённом файловом кеше.
+Для `.kt`, `.kts` и `.swift` установите `python -m pip install -r requirements-mobile.txt` в окружение CLI (входит в dev-набор). Разбор — по синтаксису Tree-sitter, без Gradle и Xcode. Для установки Kotlin-парсера нужны Git, C-компилятор и заголовки Python: он собирается из [закреплённой ревизии грамматики](https://github.com/dab512/tree-sitter-kotlin/commit/3cef178ce1bf922e2ba3b862719c4ac5708cf178), которая разбирает однострочные `companion object`, `open` в роли имени и аннотации сеттеров. Неизвестный грамматике синтаксис даёт ошибку, а не пустое покрытие. Эти файлы разбираются заново и при включённом файловом кеше.
 
 Для `.php` используется грамматика PHP 8.5. PHP CLI, Composer и зависимости
 проверяемого приложения для анализа не нужны.
