@@ -1,5 +1,5 @@
 {
-  "origin": "Historical SkillStore snapshot, imported through TOne Git working copy",
+  "origin": "Historical source snapshot imported through a Git working copy",
   "git_repository": "https://github.com/dab512/atomic-spec-guard",
   "git_repository_empty_at_import": true,
   "source_revision": "not-attested; content pinned by SHA256",
