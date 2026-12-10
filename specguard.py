@@ -38,6 +38,9 @@ EXTENSIONS = {
     ".ts",
     ".tsx",
     ".php",
+    ".kt",
+    ".kts",
+    ".swift",
     ".yaml",
     ".yml",
 }
@@ -596,7 +599,12 @@ def python_source(item):
 def parse_sources(args, sources: list[dict]) -> dict[str, dict]:
     result = {item["path"]: python_source(item) for item in sources if item["path"].endswith(".py")}
     go = [item for item in sources if item["path"].endswith(".go")]
-    other = [item for item in sources if not item["path"].endswith((".go", ".py"))]
+    from mobile_parser import mobile_source
+
+    for item in sources:
+        if item["path"].endswith((".kt", ".kts", ".swift")):
+            result[item["path"]] = mobile_source(item, annotation_lines)
+    other = [item for item in sources if item["path"] not in result and not item["path"].endswith(".go")]
     base = Path(__file__).resolve().parent
     if go:
         parser = args.go_parser or str(base / "goparser" / "goparser")
@@ -1254,7 +1262,10 @@ def analyze_configured(args, repo, files, revision, base_revision):
             revision,
             base_revision,
             analyze_configured,
-            cacheable=lambda path: source_exclusion(safe_path(path), policy) is None,
+            # A cached success cannot stand in for the installed native grammars.
+            cacheable=lambda path: (
+                not path.endswith((".kt", ".kts", ".swift")) and source_exclusion(safe_path(path), policy) is None
+            ),
         )
     sources, old_sources, excluded, diagnostics = [], {}, [], []
     for path in dict.fromkeys(files):

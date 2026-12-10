@@ -1,1 +1,2 @@
+-r requirements-mobile.txt
 ruff==0.15.15

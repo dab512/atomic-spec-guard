@@ -221,9 +221,16 @@ class Facts:
         self.path = path
         self.units = []
         ext = PurePosixPath(path).suffix
-        language = {".py": "python", ".go": "go", ".php": "php", ".yaml": "yaml", ".yml": "yaml"}.get(
-            ext, "typescript" if ext in {".ts", ".tsx"} else "javascript"
-        )
+        language = {
+            ".py": "python",
+            ".go": "go",
+            ".php": "php",
+            ".kt": "kotlin",
+            ".kts": "kotlin",
+            ".swift": "swift",
+            ".yaml": "yaml",
+            ".yml": "yaml",
+        }.get(ext, "typescript" if ext in {".ts", ".tsx"} else "javascript")
         code_lines = sorted(set((parsed.get("code_lines") or [])))
         seen = set()
         for original in parsed["units"] + (parsed.get("policy_units") or []):
