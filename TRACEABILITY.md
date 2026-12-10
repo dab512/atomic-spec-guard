@@ -103,7 +103,7 @@ python3 specguard.py getcontext brief --root /path/to/project --spec-root path/t
 python3 specguard.py whereused --root /path/to/project --spec-root path/to/project/atomic/spec --config path/to/project/atomic-spec-guard.yaml --go-parser /tmp/atomic-spec-guard-goparser --directory path/to/project/src --spec atomic-spec://MY-PROJECT-001/DR-8
 ```
 
-`--spec` — запрос к одному требованию/документу для поиска мест использования; он не заменяет `--spec-root`. Допустима также каноническая ссылка `path/to/spec.md#dr-8`. Это допустимый аргумент запроса, а не аннотация исходника: в комментариях разрешены только голые atomic-spec URI. Удалять `/DR-8` из URI следует только для выбора всего документа. Реестр остаётся JSON-объектом ID→repo-relative path; ID должен совпасть с метаданными документа.
+`--spec` — запрос к одному требованию/документу для поиска мест использования; он не заменяет `--spec-root`. Допустима также каноническая ссылка `path/to/spec.md#dr-8`. Это допустимый аргумент запроса, а не аннотация исходника: в комментариях соответствие задаёт голый atomic-spec URI. Метки atomic-debt и atomic-exempt описывают статус, но не добавляют мест исполнения в whereused. Удалять `/DR-8` из URI следует только для выбора всего документа. Реестр остаётся JSON-объектом ID→repo-relative path; ID должен совпасть с метаданными документа.
 
 ## Diff и ревизии
 

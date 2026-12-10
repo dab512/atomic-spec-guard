@@ -14,14 +14,14 @@ function annotation(text) {
     let atomic = false;
     for (const line of lines) {
         if (line.startsWith('Spec:')) { refs.push('legacy-spec:' + line.slice(5).trim()); continue; }
-        if (line.startsWith('atomic-spec://')) {
+        if (/^atomic-(?:spec|debt|exempt):\/\//.test(line)) {
             atomic = true;
             const boundary = /\s+(?:\/\/|—|-)\s*/.exec(line);
             refs.push(boundary ? line.slice(0, boundary.index) : line);
             if (boundary) notes.push(line.slice(boundary.index + boundary[0].length).trim());
         } else if (atomic && line && !line.startsWith('http')) notes.push(line);
     }
-    const validNotes = notes.filter(note => note && !/^(atomic-spec:\/\/|https?:\/\/|Spec:)/.test(note));
+    const validNotes = notes.filter(note => note && !/^(atomic-(?:spec|debt|exempt):\/\/|https?:\/\/|Spec:)/.test(note));
     return {refs, description: validNotes.join('\n')};
 }
 

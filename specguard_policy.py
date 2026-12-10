@@ -645,7 +645,7 @@ class Policy:
 
     # atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-16
     # Исключение или группировка обязаны оставаться объяснимыми; они не освобождают от проверки целостности явно написанной ссылки.
-    def evaluate(self, facts, changed, valid, explain=False):
+    def evaluate(self, facts, changed, valid, explain=False, declarations=None):
         output, trace, pending = [], [], {}
         self.context_keys = set()
         for unit in facts.units:
@@ -693,6 +693,8 @@ class Policy:
                     status=status,
                     owner_line=owner["start"],
                 )
+                if status == "covered" and declarations and annotation_key(owner) in declarations:
+                    event["status"] = "annotated-with-declaration"
                 if exception:
                     event.update(exclusion=exception[0], reason=exception[1]["reason"])
                     output.append(
