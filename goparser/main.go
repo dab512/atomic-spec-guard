@@ -80,7 +80,7 @@ func annotation(groups []*ast.CommentGroup, fs *token.FileSet, start int) (int, 
 					continue
 				}
 				value := line
-				if strings.HasPrefix(value, "atomic-spec://") {
+				if strings.HasPrefix(value, "atomic-spec://") || strings.HasPrefix(value, "atomic-debt://") || strings.HasPrefix(value, "atomic-exempt://") {
 					atomic = true
 					uri, note := value, ""
 					for _, separator := range []string{" //", " — ", " - "} {
@@ -101,7 +101,7 @@ func annotation(groups []*ast.CommentGroup, fs *token.FileSet, start int) (int, 
 	}
 	validNotes := []string{}
 	for _, note := range notes {
-		if note != "" && !strings.HasPrefix(note, "atomic-spec://") && !strings.HasPrefix(note, "http://") && !strings.HasPrefix(note, "https://") && !strings.HasPrefix(note, "Spec:") {
+		if note != "" && !strings.HasPrefix(note, "atomic-spec://") && !strings.HasPrefix(note, "atomic-debt://") && !strings.HasPrefix(note, "atomic-exempt://") && !strings.HasPrefix(note, "http://") && !strings.HasPrefix(note, "https://") && !strings.HasPrefix(note, "Spec:") {
 			validNotes = append(validNotes, note)
 		}
 	}

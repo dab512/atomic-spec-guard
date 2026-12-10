@@ -174,6 +174,7 @@ def cached_report(args, repo, files, revision, base_revision, analyzer, cacheabl
             path,
             args.command,
             args.mode,
+            bool(getattr(args, "full_strict", False)),
             base_revision,
             revision,
             args.spec_root,

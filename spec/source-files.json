@@ -22,6 +22,7 @@
   "tests/test_annotation_language.py",
   "tests/test_annotation_uniqueness.py",
   "tests/test_comments.py",
+  "tests/test_debt.py",
   "tests/test_detector.py",
   "tests/test_directory.py",
   "tests/test_local_check.py",

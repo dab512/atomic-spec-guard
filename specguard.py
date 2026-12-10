@@ -297,6 +297,46 @@ def identifier_hints(name):
     return sorted(set(re.findall(r"[a-z]+", name.lower())) & HINT_WORDS)
 
 
+# atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-28
+# Долг с адресом проходит ту же проверку цели, что и утверждение соответствия, но не создаёт связи исполнения.
+def resolve_annotation(value, refs, repo, root, revision, specs):
+    if value == "atomic-debt://nospec":
+        return "NOSPEC", None, None, None
+    if value == "atomic-exempt://math":
+        return "MATH", None, None, None
+    prefix = "atomic-debt://mismatch/"
+    mismatch = value.startswith(prefix)
+    uri = "atomic-spec://" + value[len(prefix) :] if mismatch else value
+    if not uri.startswith("atomic-spec://"):
+        raise ValueError("unknown annotation; use a bare atomic-spec URI or a declared debt/exemption")
+    target = uri.removeprefix("atomic-spec://")
+    if prefix + target in refs and uri in refs:
+        raise ValueError("same requirement marked as both satisfied and mismatched")
+    if not re.fullmatch(r"[A-Z][A-Z0-9-]+/(?:DR|BR|AC)-[1-9][0-9]*", target):
+        raise ValueError("invalid requirement address")
+    path, rule, _ = reference(uri, root, registry_for(repo, root, revision))
+    key = revision, path
+    if key not in specs:
+        specs[key] = Specification(repo.read(path, revision))
+    spec = specs[key]
+    validate_uri_identity(uri, spec)
+    if rule not in spec.rules:
+        raise ValueError(f"requirement {rule} does not exist")
+    return "MISMATCH" if mismatch else None, path, rule, spec
+
+
+# atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-28
+# Строгость меняет только тяжесть объявленного долга; математическое исключение остаётся видимым.
+def declaration_issue(kind, uri, unit, location, args):
+    return dict(
+        location,
+        code="SPEC_DECLARED_" + kind,
+        severity="notice" if kind == "MATH" else "error" if getattr(args, "full_strict", False) else "warning",
+        annotation=uri,
+        message=f"{uri}: {unit['description']}",
+    )
+
+
 # atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-3
 # URI требует связанного с ним пояснения; произвольный соседний комментарий это условие не выполняет.
 def annotation_lines(lines):
@@ -306,7 +346,7 @@ def annotation_lines(lines):
         if line.startswith("Spec:"):
             refs.append("legacy-spec:" + line[5:].strip())
             continue
-        if line.startswith("atomic-spec://"):
+        if line.startswith(("atomic-spec://", "atomic-debt://", "atomic-exempt://")):
             atomic = True
             parts = re.split(r"\s+(?://|—|-)\s*", line, maxsplit=1)
             refs.append(parts[0])
@@ -314,7 +354,14 @@ def annotation_lines(lines):
                 notes.append(parts[1].strip())
         elif atomic and line and not line.startswith("http"):
             notes.append(line)
-    notes = [note for note in notes if note and not note.startswith(("atomic-spec://", "http://", "https://", "Spec:"))]
+    notes = [
+        note
+        for note in notes
+        if note
+        and not note.startswith(
+            ("atomic-spec://", "atomic-debt://", "atomic-exempt://", "http://", "https://", "Spec:")
+        )
+    ]
     return refs, "\n".join(notes)
 
 
@@ -887,7 +934,12 @@ def annotation_severity(unit):
 # atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-10
 # Блокируют только определённые ошибки; рекомендательные кандидаты остаются видимыми и учитываются отдельно.
 def diagnostic_summary(diagnostics):
-    return {level: sum(d["severity"] == level for d in diagnostics) for level in ("error", "warning")}
+    counts = Counter(d["severity"] for d in diagnostics)
+    return {
+        "error": counts["error"],
+        "warning": counts["warning"],
+        **({"notice": counts["notice"]} if counts["notice"] else {}),
+    }
 
 
 # atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-26
@@ -1026,13 +1078,7 @@ def analyze(
                 raise ValueError(f"cannot parse base revision of {path}: {previous['error']}")
             changed = changed_lines(old, source)
             if data.get("tokens") == previous.get("tokens"):
-                changed = {
-                    line
-                    for line in changed
-                    if any(
-                        u.get("refs") and u.get("comment_start", u["start"]) <= line < u["start"] for u in data["units"]
-                    )
-                }
+                changed = configured_changes(old, source, previous, data)
         if args.command == "comments":
             comments.extend(comment_entries(path, source, data, changed))
         # atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-10
@@ -1063,6 +1109,15 @@ def analyze(
                 for g in data.get("annotations") or []
                 if g["start"] in exported_starts and g["start"] not in selected_starts
             ]
+        starts = {u.get("comment_start", u["start"]) for u in selected if u.get("refs")}
+        selected.extend(
+            g
+            for g in data.get("annotations") or []
+            if g["start"] not in starts
+            and any(v.startswith(("atomic-debt://", "atomic-exempt://")) for v in g.get("refs", []))
+            and (changed is None or any(g["start"] <= line <= g["end"] for line in changed))
+        )
+        declaration_keys = set()
         for unit in selected:
             location = {
                 "file": path,
@@ -1097,27 +1152,15 @@ def analyze(
                 )
             for value in refs:
                 try:
-                    if not value.startswith("atomic-spec://"):
-                        raise ValueError(
-                            "only bare atomic-spec:// annotations are supported; remove Spec: and repository-path markers"
-                        )
-                    registry = (
-                        registry_for(repo, args.spec_root, revision) if value.startswith("atomic-spec:") else None
+                    kind, spec_path, identifier, spec = resolve_annotation(
+                        value, refs, repo, args.spec_root, revision, specs
                     )
-                    spec_path, identifier, pinned = reference(value, args.spec_root, registry)
-                    spec_key = (revision, spec_path)
-                    if spec_key not in specs:
-                        specs[spec_key] = Specification(repo.read(spec_path, revision))
-                    spec = specs[spec_key]
-                    validate_uri_identity(value, spec)
-                    if identifier not in spec.rules:
-                        raise ValueError(f"requirement {identifier} does not exist")
-                    if pinned:
-                        pin_key = (pinned, spec_path)
-                        if pin_key not in specs:
-                            specs[pin_key] = Specification(repo.read(spec_path, pinned))
-                        if specs[pin_key].rules.get(identifier) != spec.rules[identifier]:
-                            raise ValueError(f"pinned requirement {identifier} differs from the reviewed revision")
+                    if kind:
+                        marker = (unit.get("comment_start", unit["start"]), value)
+                        if marker not in declaration_keys and unit.get("description", "").strip():
+                            diagnostics.append(declaration_issue(kind, value, unit, location, args))
+                            declaration_keys.add(marker)
+                        continue
                     key = (spec_path, identifier)
                     blocks[key] = spec.rules[identifier]
                     if location not in locations.setdefault(key, []):
@@ -1355,6 +1398,7 @@ def analyze_configured(args, repo, files, revision, base_revision):
         valid, seen, annotation_locations = set(), set(), {}
         annotated = [u for u in data["units"] + (data.get("policy_units") or []) if u.get("refs")]
         annotated += data.get("annotations") or []
+        declarations = {}
         for unit in annotated:
             key = annotation_key(unit)
             if key in seen:
@@ -1378,29 +1422,17 @@ def analyze_configured(args, repo, files, revision, base_revision):
                         message="Spec reference requires nonempty explanation",
                     )
                 )
-            for value in unit["refs"]:
+            for value in dict.fromkeys(unit["refs"]):
                 try:
-                    if not value.startswith("atomic-spec://"):
-                        raise ValueError(
-                            "only bare atomic-spec:// annotations are supported; remove Spec: and repository-path markers"
-                        )
-                    registry = (
-                        registry_for(repo, args.spec_root, revision) if value.startswith("atomic-spec:") else None
+                    kind, spec_path, identifier, spec = resolve_annotation(
+                        value, unit["refs"], repo, args.spec_root, revision, specs
                     )
-                    spec_path, identifier, pinned = reference(value, args.spec_root, registry)
-                    spec_key = (revision, spec_path)
-                    if spec_key not in specs:
-                        specs[spec_key] = Specification(repo.read(spec_path, revision))
-                    spec = specs[spec_key]
-                    validate_uri_identity(value, spec)
-                    if identifier not in spec.rules:
-                        raise ValueError(f"requirement {identifier} does not exist")
-                    if pinned:
-                        pin_key = (pinned, spec_path)
-                        if pin_key not in specs:
-                            specs[pin_key] = Specification(repo.read(spec_path, pinned))
-                        if specs[pin_key].rules.get(identifier) != spec.rules[identifier]:
-                            raise ValueError(f"pinned requirement {identifier} differs from reviewed revision")
+                    if kind:
+                        if unit.get("description", "").strip():
+                            declarations.setdefault(key, []).append(
+                                declaration_issue(kind, value, unit, location, args)
+                            )
+                        continue
                     target = (spec_path, identifier)
                     # atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-22
                     # Язык пояснения не определяет валидность ссылки: рекомендательное нарушение не ломает её покрытие.
@@ -1441,7 +1473,21 @@ def analyze_configured(args, repo, files, revision, base_revision):
                     )
             if good:
                 valid.add(key)
-        issues, explanation = policy.evaluate(facts, changed, valid, getattr(args, "explain", False))
+        issues, explanation = policy.evaluate(facts, changed, valid, getattr(args, "explain", False), declarations)
+        selected_markers = (
+            {
+                annotation_key(u)
+                for u in annotated
+                if changed
+                and annotation_key(u) in declarations
+                and any(u.get("comment_start", u["start"]) <= line <= u["end"] for line in changed)
+            }
+            if changed and declarations
+            else set()
+        )
+        for marker, findings in declarations.items():
+            if marker in valid and (changed is None or marker in selected_markers or marker in policy.context_keys):
+                diagnostics.extend(findings)
         if base_revision:
             selected_keys = policy.context_keys | {key for key in annotation_locations if key[0] in (changed or set())}
             allowed_locations = [annotation_locations[key] for key in selected_keys if key in annotation_locations]
@@ -1718,6 +1764,9 @@ def diagnostic_groups(report):
         "SPEC001": "Добавьте пояснение и Spec-ссылку",
         "SPEC002": "Добавьте отдельную строку о смысле требования",
         "SPEC004": "Исправьте ссылку на существующее актуальное требование",
+        "SPEC_DECLARED_NOSPEC": "Опишите ещё не формализованное поведение",
+        "SPEC_DECLARED_MISMATCH": "Согласуйте поведение с требованием",
+        "SPEC_DECLARED_MATH": "Математическое исключение — не подтверждение требования",
         "SPEC008": "Исправьте синтаксис или настройку парсера",
         "SPEC010": "Проверьте разбиение длинного блока; отдельная ссылка не обязательна",
     }
@@ -1759,7 +1808,11 @@ def diagnostic_groups(report):
                 if len(block) > 120:
                     block = block[:117] + "..."
                 detail = (
-                    f" — {item['message']}" if code in {"SPEC004", "SPEC008", "SPEC_NOTICE"} or item.get("rule") else ""
+                    f" — {item['message']}"
+                    if code.startswith("SPEC_DECLARED_")
+                    or code in {"SPEC004", "SPEC008", "SPEC_NOTICE"}
+                    or item.get("rule")
+                    else ""
                 )
                 references.append(f"{location_link(report, item)} `{block}`{detail}")
             lines.append("- " + "; ".join(references))
@@ -1919,6 +1972,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="atomic-spec-guard", description=__doc__)
     parser.add_argument("command", choices=["check", "getcontext", "audit", "whereused", "comments"])
     parser.add_argument("mode", nargs="?", choices=["full", "brief", "breef"], default="brief")
+    parser.add_argument(
+        "--full-strict",
+        action="store_true",
+        help="fail on declared specification debt and mismatches within the selected scope",
+    )
     parser.add_argument("--files", nargs="+")
     parser.add_argument("--cache-dir", type=Path, help="persistent configured per-file result cache")
     parser.add_argument("--no-cache", action="store_true", help="bypass result cache")
