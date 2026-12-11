@@ -942,6 +942,12 @@ def diagnostic_summary(diagnostics):
     }
 
 
+# atomic-spec://SKSTORE-ATOMIC-GUARD-001/AC-4
+# Для адаптеров с колонками соседние группы ссылок в одной строке не имеют общих владельцев.
+def comment_position(unit):
+    return unit.get("comment_start", unit["start"]), unit.get("comment_column", 1)
+
+
 # atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-26
 # Смысловое ревью должно видеть физические пояснения, а не повторные представления их владельцев.
 def comment_entries(path, source, parsed, changed):
@@ -958,7 +964,7 @@ def comment_entries(path, source, parsed, changed):
         owners = [
             dict(line=u["start"], end_line=u["end"], block=u["name"], node_kind=u["kind"])
             for u in parsed["units"]
-            if u.get("refs") and u.get("comment_start", u["start"]) == first
+            if u.get("refs") and comment_position(u) == comment_position(group)
         ]
         if changed is not None and not any(
             first <= line <= last or any(owner["line"] <= line <= owner["end_line"] for owner in owners)
@@ -1102,18 +1108,18 @@ def analyze(
                     )
         selected = select_units(data, changed, args.command == "audit")
         if args.command == "comments":
-            selected_starts = {u.get("comment_start", u["start"]) for u in selected if u.get("refs")}
-            exported_starts = {c["line"] for c in comments if c["file"] == path}
+            selected_starts = {comment_position(u) for u in selected if u.get("refs")}
+            exported = {(c["line"], c["column"]) for c in comments if c["file"] == path}
             selected += [
                 g
                 for g in data.get("annotations") or []
-                if g["start"] in exported_starts and g["start"] not in selected_starts
+                if (g["start"], g.get("column", 1)) in exported and comment_position(g) not in selected_starts
             ]
-        starts = {u.get("comment_start", u["start"]) for u in selected if u.get("refs")}
+        starts = {comment_position(u) for u in selected if u.get("refs")}
         selected.extend(
             g
             for g in data.get("annotations") or []
-            if g["start"] not in starts
+            if comment_position(g) not in starts
             and any(v.startswith(("atomic-debt://", "atomic-exempt://")) for v in g.get("refs", []))
             and (changed is None or any(g["start"] <= line <= g["end"] for line in changed))
         )
@@ -1156,7 +1162,7 @@ def analyze(
                         value, refs, repo, args.spec_root, revision, specs
                     )
                     if kind:
-                        marker = (unit.get("comment_start", unit["start"]), value)
+                        marker = (*comment_position(unit), value)
                         if marker not in declaration_keys and unit.get("description", "").strip():
                             diagnostics.append(declaration_issue(kind, value, unit, location, args))
                             declaration_keys.add(marker)

@@ -17,7 +17,8 @@ def duplicate_diagnostics(policy, parsed, path):
     groups, seen, owners = {}, set(), {}
     for unit in parsed["units"]:
         if unit.get("refs"):
-            owners.setdefault(unit.get("comment_start", unit["start"]), unit["name"])
+            key = unit.get("comment_start", unit["start"]), unit.get("comment_column", 1)
+            owners.setdefault(key, unit["name"])
     for group in parsed.get("annotations") or []:
         if not group.get("refs") or not group.get("description", "").strip():
             continue
@@ -31,7 +32,7 @@ def duplicate_diagnostics(policy, parsed, path):
             continue
         seen.add(span)
         key = normalized(group["description"])
-        owner = owners.get(group["start"], group["name"])
+        owner = owners.get((group["start"], group.get("comment_column", 1)), group["name"])
         groups.setdefault(key, []).append(
             dict(
                 path=path,

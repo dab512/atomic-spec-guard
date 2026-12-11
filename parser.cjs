@@ -98,10 +98,10 @@ function commentGroups(input, position, comments) {
 
 // atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-16
 // Физические координаты группы сохраняются независимо от наличия владельца.
-function commentFacts(input, position, comments) {
+function commentFacts(input, position, comments, trackColumns = false) {
     return commentGroups(input, position, comments).map(group=>{
         const start=group[0].pos,end=group.at(-1).end;
-        return {kind:'CommentGroup', name:'file annotation', ...location(input,position,'CommentGroup',start,end), header_end:position(start).line, comment_start:position(start).line, ...annotation(group.map(c=>input.source.slice(c.pos,c.end)).join('\n'))};
+        return {kind:'CommentGroup', name:'file annotation', ...location(input,position,'CommentGroup',start,end), header_end:position(start).line, comment_start:position(start).line, ...(trackColumns ? {comment_column:position(start).column} : {}), ...annotation(group.map(c=>input.source.slice(c.pos,c.end)).join('\n'))};
     }).filter(u=>u.refs.length);
 }
 
@@ -167,6 +167,21 @@ function typescript(input) {
             next = line(c.pos);
         }
         return adjacent;
+    };
+    // atomic-spec://SKSTORE-ATOMIC-GUARD-001/AC-4
+    // Привязка inline-группы к началу синтаксического блока не требует новой строки после return.
+    const inlineGroups = new Map();
+    const inlineCallable = node => {
+        if (!functions.has(node.kind)) return undefined;
+        const start = node.getStart(source);
+        const ranges = ts.getTrailingCommentRanges(input.source, node.getFullStart()) || [];
+        const comment = ranges.at(-1);
+        if (!comment || comment.kind !== ts.SyntaxKind.MultiLineCommentTrivia
+            || line(comment.pos) !== line(start) || line(comment.end) !== line(start)
+            || input.source.slice(comment.end, start).trim()
+            || !annotation(input.source.slice(comment.pos, comment.end)).refs.length) return undefined;
+        inlineGroups.set(comment.pos, comment);
+        return comment;
     };
     const commentsFor = (node, owner) => {
         const own = leading(node);
@@ -247,13 +262,15 @@ function typescript(input) {
         if (!testCallback && (sql || test || capability || configPart || variable || exportStatement || moduleCall
             || expressionDecision || decisions.has(node.kind) || declarations.has(node.kind) || functions.has(node.kind))) {
             const start = node.getStart(source);
-            const annotationOwner = leading(node).length ? node : owner;
-            const comments = commentsFor(node, annotationOwner);
+            const inline = inlineCallable(node);
+            const annotationOwner = inline || leading(node).length ? node : owner;
+            const comments = inline ? [inline] : commentsFor(node, annotationOwner);
             const body = node.thenStatement || node.statement || node.body;
             const header = ts.isConditionalExpression(node) ? node.questionToken.end
                 : expressionDecision ? node.operatorToken.end : body ? body.getStart(source) : start;
             const unit = {kind, ...location(input, position, kind, start, node.end, annotationOwner.getStart(source), annotationOwner.end),
                 header_end: Math.max(line(start), line(header)), comment_start: comments.length ? line(comments[0].pos) : line(start),
+                comment_column: comments.length ? position(comments[0].pos).column : 1,
                 name, ...annotation(comments.map(c => input.source.slice(c.pos, c.end)).join('\n'))};
             if (role) unit.role = role;
             if (sql) unit.sql_interpolated = sql === 'tag' && ts.isTemplateExpression(node.template);
@@ -302,7 +319,9 @@ function typescript(input) {
     }
     const policy = policyFacts(input, source, position);
     for (const unit of units) unit.ast_nodes=policy.sizes.get(`${unit.start_offset}:${unit.end_offset}`) || 1;
-    return {path: input.path, facts_version:2, units, tokens, policy_units:policy.policy_units, annotations:commentFacts(input,position,policy.comments), generated:policy.comments.some(c=>/^(?:\/\/|\/\*)\s*(?:Code generated .* DO NOT EDIT\.|@generated\b)/i.test(input.source.slice(c.pos,c.end))), code_lines:[...codeLines]};
+    const comments = new Map(policy.comments.map(c => [c.pos, c]));
+    for (const [pos, c] of inlineGroups) comments.set(pos, c);
+    return {path: input.path, facts_version:2, units, tokens, policy_units:policy.policy_units, annotations:commentFacts(input,position,[...comments.values()].sort((a,b)=>a.pos-b.pos),true), generated:policy.comments.some(c=>/^(?:\/\/|\/\*)\s*(?:Code generated .* DO NOT EDIT\.|@generated\b)/i.test(input.source.slice(c.pos,c.end))), code_lines:[...codeLines]};
 }
 
 // atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-8
