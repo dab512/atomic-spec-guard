@@ -44,6 +44,38 @@ class CommentsTests(unittest.TestCase):
             self.assertEqual(report["comments"][1]["refs"], [URI])
             self.assertIn("Business invariant.", report["comments"][1]["source"])
 
+    # atomic-spec://SKSTORE-ATOMIC-GUARD-001/AC-4
+    # Два комментария на одной строке принадлежат собственным выражениям и не скрывают другой колбэк.
+    def test_typescript_inline_callback_annotation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.fixture(root)
+            config = Path(__file__).resolve().parents[1] / "examples/minimal/specs/atomic-spec-guard.yaml"
+            (root / "policy.yaml").write_bytes(config.read_bytes())
+            source = root / "inline.ts"
+            source.write_text(
+                f"// {URI} — Возвращает обработчик.\n"
+                "function apply() { return /* atomic-debt://nospec — Очищает. */ () => clean(); }\n"
+                "run(/* atomic-debt://nospec — Первый. */ () => one(), "
+                "/* atomic-debt://nospec — Второй. */ () => two(), () => three());\n"
+                f'run("/* {URI} — Строка. */", () => four());\n'
+            )
+            for command in ("comments", "audit"):
+                status, report = self.invoke(root, command, "--config", "policy.yaml", files=[source.name])
+                self.assertEqual(status, 1, report)
+                self.assertEqual(
+                    [(d["code"], d["line"]) for d in report["diagnostics"] if d["severity"] == "error"],
+                    [("SPEC_COVER", 3), ("SPEC_COVER", 4)],
+                )
+                self.assertEqual(
+                    [d["code"] for d in report["diagnostics"] if d["severity"] == "warning"],
+                    ["SPEC_DECLARED_NOSPEC"] * 3,
+                )
+                if command == "comments":
+                    annotated = report["comments"][1:]
+                    self.assertEqual([len(c["owners"]) for c in annotated], [1, 1, 1])
+                    self.assertEqual([c["description"] for c in annotated], ["Очищает.", "Первый.", "Второй."])
+
     # atomic-spec://SKSTORE-ATOMIC-GUARD-001/DR-26
     # Ошибочная разметка остаётся доступной для исправления и не превращается в успешную выгрузку.
     def test_invalid_and_empty_explanations_are_retained(self):

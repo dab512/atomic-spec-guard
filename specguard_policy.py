@@ -756,7 +756,7 @@ class Policy:
 # Одна группа не создаёт повторных обязательств, но разные неразмеченные узлы нельзя сливать в одно покрытие.
 def annotation_key(unit):
     if unit.get("refs"):
-        return (unit.get("comment_start", unit["start"]), tuple(unit["refs"]))
+        return (unit.get("comment_start", unit["start"]), tuple(unit["refs"]), unit.get("comment_column", 1))
     return (
         "node",
         unit["start"],

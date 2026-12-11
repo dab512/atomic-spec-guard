@@ -65,10 +65,36 @@ def notes(groups, parse_annotation):
                     name="file annotation",
                     refs=refs,
                     description=prose,
+                    comment_column=group[0].start_point.column + 1,
                     **span(group[0], group[-1]),
                 )
             )
     return result
+
+
+# atomic-spec://SKSTORE-ATOMIC-GUARD-001/AC-4
+# Однострочный блочный комментарий внутри заголовка относится только к объявлению с этим ключевым словом и именем.
+def kotlin_inline_annotation(node, name, source, annotations, ends):
+    if name is None:
+        return None
+    keyword = next((child for child in node.children if child.type in {"fun", "class", "interface", "object"}), None)
+    if keyword is None or keyword.end_point.row != name.start_point.row:
+        return None
+    idx = bisect_right(ends, name.start_byte) - 1
+    if idx < 0:
+        return None
+    note = annotations[idx]
+    start, end = note["start_offset"], note["end_offset"]
+    if (
+        note["start"] != note["end"]
+        or note["start"] != name.start_point.row + 1
+        or start < keyword.end_byte
+        or not source[start:end].startswith(b"/*")
+        or source[keyword.end_byte : start].strip()
+        or source[end : name.start_byte].strip()
+    ):
+        return None
+    return note
 
 
 # atomic-spec://SKSTORE-ATOMIC-GUARD-001/AC-2
@@ -151,6 +177,8 @@ def mobile_source(item, parse_annotation):
             ):
                 note = None
         ident = node.child_by_field_name("name") or node.child_by_field_name("type")
+        if note is None and not path.endswith(".swift"):
+            note = kotlin_inline_annotation(node, ident, source, annotations, ends)
         name = ident.text.decode() if ident else node.type
         function = node.type in FUNCTIONS
         kind = "FunctionDeclaration" if function else "ClassDeclaration" if node.type in TYPES else node.type
@@ -164,6 +192,7 @@ def mobile_source(item, parse_annotation):
                 ast_nodes=node.descendant_count,
                 header_end=pos["start"],
                 comment_start=note["start"] if note else pos["start"],
+                comment_column=note["comment_column"] if note else 1,
                 refs=note["refs"] if note else [],
                 description=note["description"] if note else "",
                 **pos,

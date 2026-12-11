@@ -40,6 +40,35 @@ class MobileTests(unittest.TestCase):
                 self.assertFalse(report["excluded"])
                 self.assertEqual([o["block"] for o in report["comments"][0]["owners"]], ["Host"])
 
+    # atomic-spec://SKSTORE-ATOMIC-GUARD-001/AC-4
+    # Комментарий в заголовке объявления не требует разрывать группу атрибутов Kotlin.
+    def test_kotlin_inline_declaration_annotation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.fixture(root)
+            (root / "policy.yaml").write_bytes((P / "examples/minimal/specs/atomic-spec-guard.yaml").read_bytes())
+            source = root / "inline.kt"
+            source.write_text(
+                '@Suppress("unused")\n'
+                f"class /* {reverse.URI} — Класс хранит границу. */ Host {{\n"
+                "  fun /* atomic-debt://nospec — Локальный помощник. */ work() = 1\n"
+                "  fun /* atomic-debt://nospec */ broken() = 2\n"
+                f'  val text = "/* {reverse.URI} — Строка. */"\n'
+                "}\n"
+            )
+            status, report = self.invoke(root, "comments", "--config", "policy.yaml", files=[source.name])
+            self.assertEqual(status, 1, report)
+            self.assertEqual(
+                [[owner["block"] for owner in c["owners"]] for c in report["comments"]],
+                [["Host"], ["work"], ["broken"]],
+            )
+            self.assertEqual(
+                {d["code"] for d in report["diagnostics"] if d["severity"] == "error"}, {"SPEC002", "SPEC_COVER"}
+            )
+            self.assertTrue(
+                any(d["block"] == "work" and d["code"] == "SPEC_DECLARED_NOSPEC" for d in report["diagnostics"])
+            )
+
     # atomic-spec://SKSTORE-ATOMIC-GUARD-001/AC-2
     # Закрывающая скобка может завершить последний член класса, но не заменяет разделитель между двумя членами.
     def test_kotlin_requires_separator_between_members(self):
